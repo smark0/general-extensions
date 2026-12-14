@@ -1,1 +1,1 @@
-{"name":"GenzToons","description":"Extension that pulls content from genztoons.net.","version":"1.0.0-alpha.1e","icon":"icon.png","language":"en","contentRating":"SAFE","capabilities":[16,4,64,1],"badges":[],"developers":[],"id":"GenzToons"}
+{"name":"GenzToons","description":"Extension that pulls content from genztoons.net.","version":"1.0.0-alpha.1e","icon":"icon.png","language":"en","contentRating":"SAFE","capabilities":[16,4,64,1],"badges":[],"developers":[{"name":"smark0","github":"https://github.com/smark0"}],"id":"GenzToons"}

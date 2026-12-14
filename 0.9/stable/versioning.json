@@ -1,5 +1,5 @@
 {
-  "buildTime": "2026-12-14T19:25:55.385Z",
+  "buildTime": "2026-12-14T23:09:24.225Z",
   "builtWith": {
     "toolchain": "1.0.0-alpha.94",
     "types": "1.0.0-alpha.94"
@@ -90,7 +90,12 @@
         1
       ],
       "badges": [],
-      "developers": [],
+      "developers": [
+        {
+          "name": "smark0",
+          "github": "https://github.com/smark0"
+        }
+      ],
       "id": "GenzToons"
     },
     {
