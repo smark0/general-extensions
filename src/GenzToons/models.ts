@@ -3,7 +3,7 @@
 
 import type { JSONObject, SearchResultItem, Tag } from "@paperback/types";
 
-export const DOMAIN = "https://genztoons.org";
+export const DOMAIN = "https://genztoons.net";
 
 export const CDN_URL = "https://cdn.meowing.org/uploads/";
 

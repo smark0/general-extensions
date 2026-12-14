@@ -5,8 +5,8 @@ import { ContentRating, SourceIntents, type ExtensionInfo } from "@paperback/typ
 
 export default {
   name: "GenzToons",
-  description: "Extension that pulls content from genztoons.org.",
-  version: "1.0.0-alpha.1d",
+  description: "Extension that pulls content from genztoons.net.",
+  version: "1.0.0-alpha.1e",
   icon: "icon.png",
   language: "en",
   contentRating: ContentRating.EVERYONE,
@@ -17,10 +17,5 @@ export default {
     SourceIntents.CHAPTER_PROVIDING,
   ],
   badges: [],
-  developers: [
-    {
-      name: "Guillaume Favier",
-      github: "https://github.com/Guillaume-favier",
-    },
-  ],
+  developers: [],
 } satisfies ExtensionInfo;

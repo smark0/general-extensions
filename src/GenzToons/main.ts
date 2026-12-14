@@ -46,6 +46,7 @@ import {
   parseLatest,
   parseMangaChapters,
   parseMangaDetail,
+  parseChapterListParams,
   parseSearch,
   parseSelectorsSearch,
 } from "./parser";
@@ -283,12 +284,20 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
   // Populates the chapter list
   async getChapters(sourceManga: SourceManga, _sinceDate?: Date): Promise<Chapter[]> {
     const RAWPage = await fetchText(makeUrl(["series", sourceManga.mangaId]));
-    return parseMangaChapters(RAWPage, sourceManga);
+    const params = parseChapterListParams(RAWPage);
+    const response = JSON.parse(await fetchText(makeUrl([], { _chapters_html: "1", ...params }))) as {
+      success: boolean;
+      rows_html: string;
+    };
+    if (!response.success || typeof response.rows_html !== "string") {
+      throw new Error("Failed to load the chapter list");
+    }
+    return parseMangaChapters(response.rows_html, sourceManga);
   }
 
   // Populates a chapter with images
   async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
-    const RAWPage = await fetchText(makeUrl(["chapter", chapter.chapterId]));
+    const RAWPage = await fetchText(makeUrl([chapter.chapterId]));
     return parseChapterPages(RAWPage, chapter);
     // throw new Error("No title with this id exists");
   }

@@ -15,7 +15,6 @@ import * as cheerio from "cheerio";
 import type { Element } from "domhandler";
 
 import {
-  CDN_URL,
   type GenzToonsSearchResultItem,
   type GenzToonsSearchResultMetadata,
   type SearchMetadata,
@@ -347,30 +346,34 @@ function parseDateString(input: string, optimiseRelative = true): Date {
   return parsed;
 }
 
+export const parseChapterListParams = (page: string): Record<string, string> => {
+  const $ = cheerio.load(page);
+  const list = $("#chapters-list");
+  const uid = list.attr("data-series-uid");
+  const slug = list.attr("data-series-slug");
+  if (!uid || !slug) throw new Error("Could not find chapter list information");
+  return { series_uid: uid, series_slug: slug };
+};
+
 export const parseMangaChapters = (page: string, sourceManga: SourceManga): Chapter[] => {
   let chaps: Chapter[] = [];
   const $ = cheerio.load(page);
 
-  const chaptersElems = $("div#chapters").children();
+  const chaptersElems = $("a.chapter-row");
   chaptersElems.each((i: number) => {
     const el = chaptersElems.eq(i);
 
-    const imagecontainer = $("div.grid.h-fit.w-full > div > div.gap-1", el).children();
-    if (imagecontainer.length >= 1) {
-      console.log(
-        `Chapter ${Number(el.attr("alt")?.trim()?.split(" ")[1] ?? 0)} is a payed chapter and won't be displayed`,
-      );
-      return;
-    }
-
-    const dateStr = $("span", el).parent().children("div").children().first().text().trim();
-    const pubDate = parseDateString(dateStr, false);
+    if (el.attr("data-ch-locked") === "1") return;
+    const chapterId = el.attr("href")?.replace(/^\/+|\/+$/g, "");
+    const number = el.attr("data-ch-label")?.match(/\bchapter\s+(\d+(?:\.\d+)?)/i)?.[1];
+    if (!chapterId || !number) return;
+    const timestamp = Number(el.attr("data-ch-date"));
 
     chaps.push({
       volume: 0,
-      chapNum: Number(el.attr("alt")?.trim()?.split(" ")[1] ?? 0), // "Chapter 5" -> 5
-      chapterId: el.attr("href")?.trim()?.split("/")[2] ?? "", // "/chapter/6518be2bf4d-654d878d338/" -> "6518be2bf4d-654d878d338"
-      publishDate: pubDate,
+      chapNum: Number(number),
+      chapterId,
+      publishDate: timestamp > 0 ? new Date(timestamp * 1000) : undefined,
       sourceManga,
       langCode: "en",
     });
@@ -383,10 +386,10 @@ export const parseChapterPages = (page: string, chapter: Chapter): ChapterDetail
   const $ = cheerio.load(page);
 
   let pages: string[] = [];
-  const pageElems = $("div#pages").children();
+  const pageElems = $("img.reader-page");
   pageElems.each((i: number) => {
-    const uid = pageElems.eq(i).attr("uid");
-    if (uid) pages.push(CDN_URL + uid);
+    const src = pageElems.eq(i).attr("src");
+    if (src) pages.push(src);
   });
 
   return {
