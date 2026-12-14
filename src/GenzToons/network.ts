@@ -42,7 +42,9 @@ export class MainInterceptor extends PaperbackInterceptor {
 
 export async function fetchText(url: string): Promise<string> {
   const [resp, buffer] = await Application.scheduleRequest({ url, method: "GET" });
-  if (resp.status == 404) console.error("Error 404:", resp.url);
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(`GenzToons request failed (HTTP ${resp.status}): ${resp.url || url}`);
+  }
 
   return Application.arrayBufferToUTF8String(buffer);
 }

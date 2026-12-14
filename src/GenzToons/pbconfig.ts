@@ -17,5 +17,10 @@ export default {
     SourceIntents.CHAPTER_PROVIDING,
   ],
   badges: [],
-  developers: [],
+  developers: [
+    {
+      name: "smark0",
+      github: "https://github.com/smark0",
+    },
+  ],
 } satisfies ExtensionInfo;

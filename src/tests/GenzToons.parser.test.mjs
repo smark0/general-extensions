@@ -12,6 +12,16 @@ registerHooks({
 
 const { parseChapterListParams, parseMangaChapters, parseChapterPages } =
   await import("../GenzToons/parser.ts");
+const { fetchText, makeUrl } = await import("../GenzToons/network.ts");
+assert.equal(
+  makeUrl([], { _chapters_html: "1", series_uid: "abc", series_slug: "example" }),
+  "https://genztoons.net/?_chapters_html=1&series_uid=abc&series_slug=example",
+);
+globalThis.Application = {
+  scheduleRequest: async () => [{ status: 522, url: "https://genztoons.net/" }, new ArrayBuffer(0)],
+  arrayBufferToUTF8String: () => "Cloudflare error page",
+};
+await assert.rejects(() => fetchText("https://genztoons.net/"), /522/);
 const manga = { mangaId: "example" };
 assert.deepEqual(
   parseChapterListParams('<div id="chapters-list" data-series-uid="abc" data-series-slug="example"></div>'),
