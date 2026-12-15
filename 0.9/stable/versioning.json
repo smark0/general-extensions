@@ -1,5 +1,5 @@
 {
-  "buildTime": "2026-12-14T23:09:24.225Z",
+  "buildTime": "2026-12-15T01:23:06.611Z",
   "builtWith": {
     "toolchain": "1.0.0-alpha.94",
     "types": "1.0.0-alpha.94"
@@ -79,7 +79,7 @@
     {
       "name": "GenzToons",
       "description": "Extension that pulls content from genztoons.net.",
-      "version": "1.0.0-alpha.1e",
+      "version": "1.0.0-alpha.1f",
       "icon": "icon.png",
       "language": "en",
       "contentRating": "SAFE",
