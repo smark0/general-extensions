@@ -92,15 +92,42 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
 
   private async ensureSearchCandidateCache() {
     if (!this.isSearchCacheValid()) {
-      const page = await fetchText(makeUrl(["series"]));
+      const page = await fetchText(makeUrl([], { browse: "1" }));
+      const candidates = await this.fetchBrowseCandidates(page);
       this.searchCandidateCache = {
         timestamp: Date.now(),
         data: {
-          candidates: parseSearch(page),
+          candidates,
           categories: parseSelectorsSearch(page),
         },
       };
     }
+  }
+
+  private async fetchBrowseCandidates(
+    firstPage: string,
+    genre?: string,
+  ): Promise<GenzToonsSearchResultItem[]> {
+    const candidates = parseSearch(firstPage);
+    if (candidates.length < 40) return candidates;
+    let offset = candidates.length;
+    while (true) {
+      const query: Record<string, string> = { _ajax: "search", offset: String(offset) };
+      if (genre) query["tag[]"] = genre;
+      const response = JSON.parse(await fetchText(makeUrl([], query))) as {
+        html: string;
+        has_more: boolean;
+        next_offset?: number;
+      };
+      if (typeof response.html !== "string") throw new Error("Failed to load browse results");
+      const batch = parseSearch(response.html);
+      candidates.push(...batch);
+      if (!response.has_more) break;
+      const next = response.next_offset ?? offset + batch.length;
+      if (next <= offset) throw new Error("Browse pagination did not advance");
+      offset = next;
+    }
+    return candidates;
   }
 
   private homepageCache: {
@@ -174,7 +201,6 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
         await this.ensureHomepageCache();
         return parseHomePageFeatured(this.homepageCache!.data.page, section);
       case "collections":
-        await this.ensureSearchCandidateCache();
         const targetCat: Record<string, string | string[]>[] = [
           { title: "Action", id: "action" },
           { title: "Drama", id: "drama" },
@@ -219,8 +245,8 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
         ];
         return parseCategoriesForHomepage("genres", targetCat, true);
       case "latest":
-        const RAWPageLatest = await fetchText(makeUrl(["latest"]));
-        return parseLatest(RAWPageLatest, section);
+        await this.ensureHomepageCache();
+        return parseLatest(this.homepageCache!.data.page, section);
       case "trending":
         await this.ensureHomepageCache();
         return parseHomePageTrending(this.homepageCache!.data.page, section);
@@ -232,7 +258,6 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
           { id: "mangatoon", title: "Mangatoon" },
           { id: "comic", title: "Comic" },
         ];
-        await this.ensureSearchCandidateCache();
         return parseCategoriesForHomepage("types", targetCatType, false);
       case "status":
         const targetCatStatus = [
@@ -241,7 +266,6 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
           { id: "dropped", title: "Dropped" },
           { id: "hiatus", title: "Hiatus" },
         ];
-        await this.ensureSearchCandidateCache();
         return parseCategoriesForHomepage("status", targetCatStatus, false);
       default:
         break;
@@ -267,7 +291,22 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
     _sortingOption?: SortingOption,
   ): Promise<PagedResults<SearchResultItem>> {
     await this.ensureSearchCandidateCache();
-    const parsed = this.searchCandidateCache!.data.candidates;
+    const genres = Object.keys(query.metadata?.genres ?? {});
+    const matches = await Promise.all(
+      genres.map(async (genre) => {
+        const decoded = decodeURIComponent(genre);
+        const page = await fetchText(makeUrl([], { browse: "1", "tag[]": decoded }));
+        const items = await this.fetchBrowseCandidates(page, decoded);
+        return new Set(items.map((item) => item.mangaId));
+      }),
+    );
+    const parsed = this.searchCandidateCache!.data.candidates.map((item) => ({
+      ...item,
+      metadata: {
+        ...item.metadata,
+        tags: genres.filter((_, index) => matches[index].has(item.mangaId)),
+      },
+    }));
     return { items: filterSearchResults(parsed, query) };
   }
 
@@ -285,7 +324,9 @@ export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig>
   async getChapters(sourceManga: SourceManga, _sinceDate?: Date): Promise<Chapter[]> {
     const RAWPage = await fetchText(makeUrl(["series", sourceManga.mangaId]));
     const params = parseChapterListParams(RAWPage);
-    const response = JSON.parse(await fetchText(makeUrl([], { _chapters_html: "1", ...params }))) as {
+    const response = JSON.parse(
+      await fetchText(makeUrl([], { _chapters_html: "1", ...params })),
+    ) as {
       success: boolean;
       rows_html: string;
     };

@@ -12,7 +12,6 @@ import {
   type TagSection,
 } from "@paperback/types";
 import * as cheerio from "cheerio";
-import type { Element } from "domhandler";
 
 import {
   type GenzToonsSearchResultItem,
@@ -20,17 +19,40 @@ import {
   type SearchMetadata,
   type WebsiteCategory,
 } from "./models";
-import { parseLooseJson } from "./parseLooseJson";
 
 export const parseSelectorsSearch = (page: string): Record<string, WebsiteCategory> => {
   const $ = cheerio.load(page);
-  const script = $("div.grid.grid-cols-2.gap-2").next("script").toString();
-  let res: Record<string, WebsiteCategory> = {};
-  const firstSplice = script.split("initializeDropdownMenu(");
-  for (const part of firstSplice) {
-    if (!part.startsWith("{")) continue;
-    const obj = parseLooseJson(part.split(");")[0]) as unknown as WebsiteCategory;
-    if (obj["type"]) res[obj["type"]] = obj;
+  const res: Record<string, WebsiteCategory> = {};
+  for (const [type, selector, param] of [
+    ["genre", "genres", "tag[]"],
+    ["type", "type", "type"],
+    ["status", "status", "status"],
+  ]) {
+    const items: WebsiteCategory["items"] = [];
+    $(`#fsel-${selector} a[href]`).each((_, element) => {
+      const href = $(element).attr("href") ?? "";
+      const query = href.split("?")[1] ?? "";
+      const value = query
+        .split("&")
+        .map((part) => part.split("="))
+        .find(([key]) => decodeURIComponent(key) === param)?.[1];
+      if (value)
+        items.push({
+          value: decodeURIComponent(value.replace(/\+/g, " ")),
+          displayName: $(element).text().trim(),
+        });
+    });
+    res[type] = {
+      type,
+      placeholder: "",
+      multi: true,
+      removable: true,
+      toggle: true,
+      observer: false,
+      search_id: "",
+      url_value: true,
+      items,
+    };
   }
   return res;
 };
@@ -39,21 +61,15 @@ export const parseSearch = (page: string): GenzToonsSearchResultItem[] => {
   const $ = cheerio.load(page);
   let results: GenzToonsSearchResultItem[] = [];
 
-  const seriesElements = $("#searched_series_page").children();
-  seriesElements.each((i: number, _el: Element) => {
+  const seriesElements = $("a[data-type][data-status]");
+  seriesElements.each((i: number) => {
     const el = seriesElements.eq(i);
-    let sri: GenzToonsSearchResultItem = {
-      title: el.attr("alt") ?? "",
-      // TODO: fix this horendous thing
-      mangaId: (el.children().first().attr("href") ?? "///").split("/")[2],
-      imageUrl:
-        $("button > a > div:first > div:first", el)
-          .attr("style")
-          ?.split("url(")[1]
-          .split("); ")[0] ?? "",
+    const sri: GenzToonsSearchResultItem = {
+      title: $("h2", el).text().trim(),
+      mangaId: (el.attr("href") ?? "").replace(/^\/+|\/+$/g, ""),
+      imageUrl: $("img", el).attr("data-src") ?? $("img", el).attr("src") ?? "",
       metadata: {
-        slug: el.attr("id")?.trim(),
-        tags: JSON.parse(el.attr("tags")?.trim() ?? "[]"),
+        tags: [],
         type: el.attr("data-type")?.trim(),
         status: el.attr("data-status")?.trim(),
       } as GenzToonsSearchResultMetadata,
@@ -303,49 +319,6 @@ export const parseMangaDetail = (page: string): MangaInfo => {
   };
 };
 
-function parseDateString(input: string, optimiseRelative = true): Date {
-  const trimmed = input.trim();
-
-  // Match relative formats: "5 days ago", "22 hours ago", "11 minutes ago"
-  const relativeMatch = trimmed.match(
-    /^(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago$/i,
-  );
-
-  if (relativeMatch) {
-    const amount = parseInt(relativeMatch[1], 10);
-    const unit = relativeMatch[2].toLowerCase();
-    const now = new Date();
-
-    switch (unit) {
-      case "second":
-        now.setSeconds(now.getSeconds() - amount);
-        break;
-      case "minute":
-        now.setMinutes(now.getMinutes() - amount);
-        break;
-      case "hour":
-        now.setHours(now.getHours() - amount);
-        if (optimiseRelative) now.setMinutes(0);
-        break;
-      case "day":
-        now.setDate(now.getDate() - amount);
-        if (optimiseRelative) {
-          now.setMinutes(0);
-          now.setHours(0);
-        }
-        break;
-    }
-
-    return now;
-  }
-
-  // Otherwise, treat as an absolute date string: "Jun 22, 2026"
-  const parsed = new Date(trimmed);
-  if (isNaN(parsed.getTime())) console.warn(`Unable to parse date string: "${input}"`);
-
-  return parsed;
-}
-
 export const parseChapterListParams = (page: string): Record<string, string> => {
   const $ = cheerio.load(page);
   const list = $("#chapters-list");
@@ -400,78 +373,73 @@ export const parseChapterPages = (page: string, chapter: Chapter): ChapterDetail
   };
 };
 
+const parseHomeSlider = (page: string, heading: string) => {
+  const $ = cheerio.load(page);
+  const section = $("section")
+    .filter((_, el) => $("h2", el).first().text().trim() === heading)
+    .first();
+  return section
+    .find("a[data-slide-card]")
+    .map((_, el) => {
+      const link = $(el);
+      const img = link.find("img").first();
+      return {
+        mangaId: (link.attr("href") ?? "").replace(/^\/+|\/+$/g, ""),
+        title: img.attr("alt") ?? "",
+        imageUrl: img.attr("data-src") ?? img.attr("src") ?? "",
+      };
+    })
+    .get();
+};
+
 export const parseHomePageFeatured = (
   page: string,
   _section?: DiscoverSection,
-): PagedResults<DiscoverSectionItem> => {
-  const $ = cheerio.load(page);
-  const ulList = $("div.grid.relative.z-10.w-full").first().parent().parent().children();
+): PagedResults<DiscoverSectionItem> => ({
+  items: parseHomeSlider(page, "Featured Series").map((item) => ({
+    ...item,
+    type: "featuredCarouselItem",
+  })),
+});
 
-  let items: DiscoverSectionItem[] = [];
-  ulList.each((i: number) => {
-    const el = ulList.eq(i);
-    items.push({
-      type: "featuredCarouselItem",
-      mangaId: el.attr("href")?.trim().split("/")[2] ?? "",
-      title: el.attr("title")?.trim() ?? "",
-      imageUrl: el.children().first().attr("style")?.split("url(")[1]?.split("&w=640")[0] ?? "",
-    });
-  });
-
-  return { items };
-};
+export const parseHomePageTrending = (
+  page: string,
+  _section?: DiscoverSection,
+): PagedResults<DiscoverSectionItem> => ({
+  items: parseHomeSlider(page, "Trending Now").map((item) => ({
+    ...item,
+    type: "prominentCarouselItem",
+  })),
+});
 
 export const parseLatest = (
   page: string,
   _section?: DiscoverSection,
 ): PagedResults<DiscoverSectionItem> => {
   const $ = cheerio.load(page);
-  let items: DiscoverSectionItem[] = [];
-
-  const latestEls = $("div.grid-cols-1.gap-4").children();
-  latestEls.each((i: number) => {
-    const el = latestEls.eq(i);
-    const chaptersBlock = el.children().last().children().last().children();
-    let latestEl = chaptersBlock.last().children().first();
-
+  const items: DiscoverSectionItem[] = [];
+  $("article.ru-card").each((_, el) => {
+    const card = $(el);
+    const chapter = card.find("a.ru-row").not('[data-ch-locked="1"]').first();
+    const chapterId = chapter.attr("href")?.replace(/^\/+|\/+$/g, "");
+    const mangaId = card
+      .find("a.ru-cover")
+      .attr("href")
+      ?.replace(/^\/+|\/+$/g, "");
+    if (!chapterId || !mangaId) return;
+    const date = chapter.find("time").attr("datetime");
     items.push({
       type: "chapterUpdatesCarouselItem",
-      mangaId: el.children().first().attr("href")?.trim().split("/")[2] ?? "",
-      chapterId: latestEl.attr("href")?.trim().split("/")[2] ?? "",
-      imageUrl:
-        el.children().first().attr("style")?.trim()?.split(":url(")[1]?.split("&w=250)")[0] ?? "",
-      title: el.children().first().attr("alt")?.trim() ?? "",
-      subtitle: latestEl.attr("title"),
-      publishDate: parseDateString(latestEl.attr("d")?.trim() ?? ""),
+      mangaId,
+      chapterId,
+      imageUrl: card.find("a.ru-cover img").attr("data-src") ?? "",
+      title: card.find(".ru-title").text().trim(),
+      subtitle: chapter.find(".ru-ch").text().trim(),
+      publishDate: date ? new Date(date) : undefined,
     });
   });
-
   return { items };
 };
-
-export const parseHomePageTrending = (
-  page: string,
-  _section?: DiscoverSection,
-): PagedResults<DiscoverSectionItem> => {
-  let items: DiscoverSectionItem[] = [];
-  const $ = cheerio.load(page);
-  const trendingElements = $("#latest").next().children().last().children().first().children();
-  trendingElements.each((i: number) => {
-    const els = trendingElements.eq(i);
-    const imageElm = els.children().first().children().first().children().first();
-    const image = imageElm.attr("style")?.split("url(")[1]?.split("&w=600);")[0];
-
-    items.push({
-      type: "prominentCarouselItem",
-      mangaId: els.children().first().attr("href")?.split("/")[2] ?? "",
-      imageUrl: image ?? "",
-      title: els.attr("alt") ?? "",
-    });
-  });
-
-  return { items };
-};
-
 export const parseCategoriesForHomepage = (
   catId: string,
   targetsCat: Record<string, string | string[]>[],
