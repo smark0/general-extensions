@@ -4,13 +4,14 @@
 import { ContentRating, SourceIntents, type ExtensionInfo } from "@paperback/types";
 
 export default {
-  name: "GenzToons",
+  name: "Genz Toon",
   description: "Extension that pulls content from genztoons.net.",
-  version: "1.0.0-alpha.1f",
+  version: "1.0.0-alpha.1g",
   icon: "icon.png",
   language: "en",
   contentRating: ContentRating.EVERYONE,
   capabilities: [
+    SourceIntents.SETTINGS_FORM_PROVIDING,
     SourceIntents.CLOUDFLARE_BYPASS_PROVIDING,
     SourceIntents.DISCOVER_SECTION_PROVIDING,
     SourceIntents.SEARCH_RESULT_PROVIDING,

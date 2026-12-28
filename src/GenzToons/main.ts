@@ -1,16 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright © 2025 Inkdex */
 
-// TODO:
-// - Fix exclude search
-// - Add additional info to the title view
-// - Make getChapterDetails only return new chapters
-// - Add content settings support to search
-
 import {
-  BasicRateLimiter,
-  CookieStorageInterceptor,
+  ContentRating,
   DiscoverSectionType,
+  URL,
   type AdvancedSearchForm,
   type Chapter,
   type ChapterDetails,
@@ -20,344 +14,246 @@ import {
   type ExtensionImpl,
   type Form,
   type PagedResults,
+  type Request,
   type SearchQuery,
   type SearchResultItem,
-  type SortingOption,
   type SourceManga,
-  type Request,
 } from "@paperback/types";
 
-// Extension forms file
-import { GenzToonsAdvancedSearchForm, SettingsForm } from "./forms";
-import type {
-  GenzToonsSearchResultItem,
-  Metadata,
-  SearchMetadata,
-  WebsiteCategory,
-} from "./models";
-// Extension network file
-import { fetchText, MainInterceptor, makeUrl } from "./network";
+import { GenzToonAdvancedSearchForm, getIncludeNovels, SettingsForm } from "./forms";
 import {
-  filterSearchResults,
-  parseCategoriesForHomepage,
-  parseChapterPages,
-  parseHomePageFeatured,
-  parseHomePageTrending,
-  parseLatest,
-  parseMangaChapters,
-  parseMangaDetail,
+  DOMAIN,
+  MATURE_TAGS,
+  type DiscoverPage,
+  type SearchMetadata,
+  type SearchPage,
+} from "./models";
+import { cookieStorageInterceptor, mainInterceptor, makeRequest, rateLimiter } from "./network";
+import {
+  parseChapterDetails,
   parseChapterListParams,
-  parseSearch,
-  parseSelectorsSearch,
-} from "./parser";
-import type GenzToonsConfig from "./pbconfig";
+  parseChapters,
+  parseFilters,
+  parseHomepage,
+  parseLatest,
+  parseMangaDetails,
+  parseSearchResults,
+} from "./parsers";
+import type config from "./pbconfig";
 
-const CANDIDATES_CACHE_TTL = 5 * 60 * 1000;
-// Main extension class
-export class GenzToonsExtension implements ExtensionImpl<typeof GenzToonsConfig> {
-  // Implementation of the main rate limiter
-  mainRateLimiter = new BasicRateLimiter("main", {
-    numberOfRequests: 20,
-    bufferInterval: 5,
-    ignoreImages: true,
-  });
-
-  // Implementation of the main interceptor
-
-  // Remembers the `cf_clearance` cookie after a Cloudflare challenge is solved.
-  cookieStorageInterceptor = new CookieStorageInterceptor({ storage: "stateManager" });
-  mainInterceptor = new MainInterceptor("main");
-
-  // Method from the Extension interface which we implement, initializes the rate limiter, interceptor, discover sections and search filters
+class GenzToon implements ExtensionImpl<typeof config> {
   async initialise(): Promise<void> {
-    this.mainRateLimiter.registerInterceptor();
-    this.cookieStorageInterceptor.registerInterceptor();
-    this.mainInterceptor.registerInterceptor();
+    rateLimiter.registerInterceptor();
+    cookieStorageInterceptor.registerInterceptor();
+    mainInterceptor.registerInterceptor();
   }
 
-  private searchCandidateCache: {
-    data: {
-      candidates: GenzToonsSearchResultItem[];
-      categories: Record<"genre" | "type" | "status", WebsiteCategory>;
-    };
-    timestamp: number;
-  } | null = null;
-
-  private isSearchCacheValid(): boolean {
-    return (
-      !!this.searchCandidateCache &&
-      Date.now() - this.searchCandidateCache.timestamp < CANDIDATES_CACHE_TTL
-    );
-  }
-
-  private async ensureSearchCandidateCache() {
-    if (!this.isSearchCacheValid()) {
-      const page = await fetchText(makeUrl([], { browse: "1" }));
-      const candidates = await this.fetchBrowseCandidates(page);
-      this.searchCandidateCache = {
-        timestamp: Date.now(),
-        data: {
-          candidates,
-          categories: parseSelectorsSearch(page),
-        },
-      };
-    }
-  }
-
-  private async fetchBrowseCandidates(
-    firstPage: string,
-    genre?: string,
-  ): Promise<GenzToonsSearchResultItem[]> {
-    const candidates = parseSearch(firstPage);
-    if (candidates.length < 40) return candidates;
-    let offset = candidates.length;
-    while (true) {
-      const query: Record<string, string> = { _ajax: "search", offset: String(offset) };
-      if (genre) query["tag[]"] = genre;
-      const response = JSON.parse(await fetchText(makeUrl([], query))) as {
-        html: string;
-        has_more: boolean;
-        next_offset?: number;
-      };
-      if (typeof response.html !== "string") throw new Error("Failed to load browse results");
-      const batch = parseSearch(response.html);
-      candidates.push(...batch);
-      if (!response.has_more) break;
-      const next = response.next_offset ?? offset + batch.length;
-      if (next <= offset) throw new Error("Browse pagination did not advance");
-      offset = next;
-    }
-    return candidates;
-  }
-
-  private homepageCache: {
-    data: { page: string };
-    timestamp: number;
-  } | null = null;
-
-  private isHomepageCacheValid(): boolean {
-    return !!this.homepageCache && Date.now() - this.homepageCache.timestamp < CANDIDATES_CACHE_TTL;
-  }
-
-  private async ensureHomepageCache() {
-    if (!this.isHomepageCacheValid()) {
-      const page = await fetchText(makeUrl([]));
-      this.homepageCache = {
-        timestamp: Date.now(),
-        data: {
-          page,
-        },
-      };
-    }
-  }
-
-  // Implements the settings form, check SettingsForm.ts for more info
   async getSettingsForm(): Promise<Form> {
     return new SettingsForm();
   }
 
   async getDiscoverSections(): Promise<DiscoverSection[]> {
     return [
-      {
-        id: "featured",
-        title: "Featured",
-        type: DiscoverSectionType.featured,
-      },
-      {
-        id: "collections",
-        title: "Collections",
-        type: DiscoverSectionType.genres,
-      },
-      {
-        id: "latest",
-        title: "Latest",
-        type: DiscoverSectionType.chapterUpdates,
-      },
-      {
-        id: "trending",
-        title: "Trending",
-        type: DiscoverSectionType.prominentCarousel,
-      },
-      {
-        id: "types",
-        title: "Formats",
-        type: DiscoverSectionType.genres,
-      },
-      {
-        id: "status",
-        title: "Status",
-        type: DiscoverSectionType.genres,
-      },
+      { id: "featured", title: "Featured", type: DiscoverSectionType.featured },
+      { id: "collections", title: "Collections", type: DiscoverSectionType.genres },
+      { id: "latest", title: "Latest", type: DiscoverSectionType.chapterUpdates },
+      { id: "trending", title: "Trending", type: DiscoverSectionType.prominentCarousel },
+      { id: "types", title: "Formats", type: DiscoverSectionType.genres },
+      { id: "status", title: "Status", type: DiscoverSectionType.genres },
     ];
   }
 
-  // Populates both the discover sections
   async getDiscoverSectionItems(
     section: DiscoverSection,
-    _metadata?: Metadata,
+    metadata?: DiscoverPage,
   ): Promise<PagedResults<DiscoverSectionItem>> {
-    switch (section.id) {
-      case "featured":
-        await this.ensureHomepageCache();
-        return parseHomePageFeatured(this.homepageCache!.data.page, section);
-      case "collections":
-        const targetCat: Record<string, string | string[]>[] = [
-          { title: "Action", id: "action" },
-          { title: "Drama", id: "drama" },
-          { title: "Adventure", id: "adventure" },
-          { title: "Fantasy", id: "fantasy" },
-          { title: "Shounen", id: "shounen" },
-          { title: "Comedy", id: "comedy" },
-          { title: "Regression", id: "regression" },
-          { title: "Reincarnation", id: "reincarnation" },
-          { title: "Martial Arts", id: "martial%20arts" },
-          { title: "Supernatural", id: "supernatural" },
-          { title: "System", id: "system" },
-          { title: "Isekai", id: "isekai" },
-          { title: "Monsters", id: "monsters" },
-          { title: "School Life", id: "school%20life" },
-          { title: "Magic", id: "magic" },
-          { title: "Slice of Life", id: "slice%20of%20life" },
-          { title: "Sports", id: "sports" },
-          { title: "Time Travel", id: "time%20travel" },
-          { title: "Sci-Fi", id: "sci-fi" },
-          { title: "Revenge", id: "revenge" },
-          { title: "Historical", id: "historical" },
-          { title: "Hunter", id: "hunter" },
-          { title: "Romance & Shoujo", id: ["romance", "shoujo"] },
-          { title: "Murim", id: "murim" },
-          { title: "Delinquents", id: "delinquents" },
-          { title: "Law", id: "law" },
-          { title: "Seinen", id: "seinen" },
-          { title: "Medical", id: "medical" },
-          { title: "Gaming", id: "gaming" },
-          { title: "Political", id: "political" },
-          { title: "Thriller", id: "thriller" },
-          { title: "Psychological", id: "psychological" },
-          { title: "Crime", id: "crime" },
-          { title: "Gang", id: "gang" },
-          { title: "Mystery", id: "mystery" },
-          { title: "Overpowered", id: "overpowered" },
-          { title: "Demons", id: "demons" },
-          { title: "Apocalypse", id: "apocalypse" },
-          { title: "Cultivation", id: "cultivation" },
-          { title: "Shojo", id: "shojo" },
-        ];
-        return parseCategoriesForHomepage("genres", targetCat, true);
-      case "latest":
-        await this.ensureHomepageCache();
-        return parseLatest(this.homepageCache!.data.page, section);
-      case "trending":
-        await this.ensureHomepageCache();
-        return parseHomePageTrending(this.homepageCache!.data.page, section);
-      case "types":
-        const targetCatType = [
-          { id: "manhwa", title: "Manhwa" },
-          { id: "manhua", title: "Manhua" },
-          { id: "manga", title: "Manga" },
-          { id: "mangatoon", title: "Mangatoon" },
-          { id: "comic", title: "Comic" },
-        ];
-        return parseCategoriesForHomepage("types", targetCatType, false);
-      case "status":
-        const targetCatStatus = [
-          { id: "ongoing", title: "Ongoing" },
-          { id: "completed", title: "Completed" },
-          { id: "dropped", title: "Dropped" },
-          { id: "hiatus", title: "Hiatus" },
-        ];
-        return parseCategoriesForHomepage("status", targetCatStatus, false);
-      default:
-        break;
+    const id = section.id;
+    if (id === "featured" || id === "trending" || id === "latest") {
+      const page = metadata?.page ?? 1;
+      const url =
+        id === "latest" ? `${DOMAIN}/?_ajax=recent-chapters&type=comic&page=${page}` : DOMAIN + "/";
+      const body = await makeRequest({ url, method: "GET" });
+      const { items, hasNextPage } =
+        id === "latest"
+          ? parseLatest(body)
+          : { items: parseHomepage(body)[id], hasNextPage: false };
+      const includeNovels = getIncludeNovels();
+      // Discover cards don't carry a complete genre list.
+      const hidden = new Set<string>();
+      if (Application.filterMatureTitles) {
+        for (const tag of MATURE_TAGS) {
+          let offset = 0;
+          while (true) {
+            const response = await makeRequest({
+              url: `${DOMAIN}/?_ajax=search&tag%5B%5D=${tag}&offset=${offset}`,
+              method: "GET",
+            });
+            const batch = parseSearchResults(response);
+            for (const item of batch.items) hidden.add(item.mangaId);
+            if (!batch.hasNextPage) break;
+            offset += batch.items.length;
+          }
+        }
+      }
+      return {
+        items: items.filter(
+          (item) =>
+            "mangaId" in item &&
+            !hidden.has(item.mangaId) &&
+            (includeNovels || !(item.mangaId.endsWith("-novel") || /\[novel\]$/i.test(item.title))),
+        ),
+        metadata: hasNextPage ? { page: page + 1 } : undefined,
+      };
     }
-    return {
-      items: [],
-    };
+    if (id === "collections" || id === "types" || id === "status") {
+      const body = await makeRequest({ url: DOMAIN + "/?browse=1", method: "GET" });
+      const filters = parseFilters(body);
+      const key = id === "collections" ? "genres" : id;
+      return {
+        items: filters[key].map((tag) => ({
+          type: "genresCarouselItem",
+          name: tag.title,
+          searchQuery: {
+            title: "",
+            metadata: key === "genres" ? { genres: { [tag.id]: "included" } } : { [key]: [tag.id] },
+          },
+        })),
+      };
+    }
+    throw new Error(`Unknown discover section: ${id}`);
   }
 
-  // Populates search filters in a form
   async getAdvancedSearchForm(query: SearchQuery<SearchMetadata>): Promise<AdvancedSearchForm> {
-    await this.ensureSearchCandidateCache();
-    if (!this.searchCandidateCache)
-      throw new Error("no CandidateCache even after this.ensureSearchCandidateCache()");
-
-    return new GenzToonsAdvancedSearchForm(query, this.searchCandidateCache.data.categories);
+    const body = await makeRequest({ url: DOMAIN + "/?browse=1", method: "GET" });
+    return new GenzToonAdvancedSearchForm(parseFilters(body), query.metadata);
   }
 
-  // Populates search
   async getSearchResults(
     query: SearchQuery<SearchMetadata>,
-    _metadata?: Metadata,
-    _sortingOption?: SortingOption,
+    metadata?: SearchPage,
   ): Promise<PagedResults<SearchResultItem>> {
-    await this.ensureSearchCandidateCache();
-    const genres = Object.keys(query.metadata?.genres ?? {});
-    const matches = await Promise.all(
-      genres.map(async (genre) => {
-        const decoded = decodeURIComponent(genre);
-        const page = await fetchText(makeUrl([], { browse: "1", "tag[]": decoded }));
-        const items = await this.fetchBrowseCandidates(page, decoded);
-        return new Set(items.map((item) => item.mangaId));
-      }),
-    );
-    const parsed = this.searchCandidateCache!.data.candidates.map((item) => ({
-      ...item,
-      metadata: {
-        ...item.metadata,
-        tags: genres.filter((_, index) => matches[index].has(item.mangaId)),
-      },
-    }));
-    return { items: filterSearchResults(parsed, query) };
-  }
-
-  // Populates the title details
-  async getMangaDetails(mangaId: string): Promise<SourceManga> {
-    const RAWPage = await fetchText(makeUrl(["series", mangaId]));
-
-    return {
-      mangaId,
-      mangaInfo: parseMangaDetail(RAWPage),
-    } as SourceManga;
-  }
-
-  // Populates the chapter list
-  async getChapters(sourceManga: SourceManga, _sinceDate?: Date): Promise<Chapter[]> {
-    const RAWPage = await fetchText(makeUrl(["series", sourceManga.mangaId]));
-    const params = parseChapterListParams(RAWPage);
-    const response = JSON.parse(
-      await fetchText(makeUrl([], { _chapters_html: "1", ...params })),
-    ) as {
-      success: boolean;
-      rows_html: string;
-    };
-    if (!response.success || typeof response.rows_html !== "string") {
-      throw new Error("Failed to load the chapter list");
+    const { genres = {}, genresMode, types = [], status = [] } = query.metadata ?? {};
+    const includeNovels = getIncludeNovels();
+    if (!includeNovels && types.length === 1 && types[0] === "novel") return { items: [] };
+    const included: string[] = [];
+    const excluded: string[] = [];
+    for (const [id, state] of Object.entries(genres)) {
+      (state === "included" ? included : excluded).push(decodeURIComponent(id));
     }
-    return parseMangaChapters(response.rows_html, sourceManga);
-  }
+    if (Application.filterMatureTitles) {
+      for (const tag of MATURE_TAGS) if (!excluded.includes(tag)) excluded.push(tag);
+    }
+    const url = new URL(DOMAIN + "/");
+    url.setQueryItem("_ajax", "search");
+    if (query.title?.trim()) url.setQueryItem("q", query.title.trim());
+    if (types.length === 1 && types[0]) url.setQueryItem("type", types[0]);
+    if (status.length === 1 && status[0]) url.setQueryItem("status", status[0]);
 
-  // Populates a chapter with images
-  async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
-    const RAWPage = await fetchText(makeUrl([chapter.chapterId]));
-    return parseChapterPages(RAWPage, chapter);
-    // throw new Error("No title with this id exists");
-  }
+    // Repeated tags mean AND. For Any, exclude earlier groups to avoid duplicates.
+    const groups =
+      genresMode === "and" || included.length < 2 ? [included] : included.map((tag) => [tag]);
+    let exclusionOffsets = [...(metadata?.exclusionOffsets ?? [])];
+    let group = metadata?.group ?? 0;
+    let offset = metadata?.offset ?? 0;
+    while (group < groups.length) {
+      const tags = groups[group] ?? [];
+      url.setQueryItem("tag[]", tags);
+      url.setQueryItem("offset", String(offset));
+      const body = await makeRequest({ url: url.toString(), method: "GET" });
+      const batch = parseSearchResults(body);
+      const blocked = new Set<string>();
+      const ids = new Set(batch.items.map((item) => item.mangaId));
+      for (const [index, genre] of [...excluded, ...included.slice(0, group)].entries()) {
+        const cursor = exclusionOffsets[index];
+        if (cursor === null || !ids.size) continue;
 
-  async cloudflareBypassCompleted(
-    _request: Request,
-    cookies: Cookie[],
-    _localStorage: Record<string, string>,
-  ): Promise<void> {
-    for (const cookie of cookies) {
-      if (
-        cookie.name.startsWith("cf") ||
-        cookie.name.startsWith("_cf") ||
-        cookie.name.startsWith("__cf")
-      ) {
-        this.cookieStorageInterceptor.setCookie(cookie);
+        // Each intersection is an ordered subset with the same page size. Only
+        // consume matches on this page; later matches belong to the next request.
+        url.setQueryItem("tag[]", [...tags, genre]);
+        url.setQueryItem("offset", String(cursor ?? 0));
+        const response = await makeRequest({ url: url.toString(), method: "GET" });
+        const matches = parseSearchResults(response);
+        let consumed = 0;
+        for (const item of matches.items) {
+          if (!ids.has(item.mangaId)) continue;
+          blocked.add(item.mangaId);
+          consumed++;
+        }
+        exclusionOffsets[index] =
+          !matches.hasNextPage && consumed === matches.items.length
+            ? null
+            : (cursor ?? 0) + consumed;
+      }
+      const items: SearchResultItem[] = [];
+      for (const { format, status: itemStatus, ...item } of batch.items) {
+        if (blocked.has(item.mangaId)) continue;
+        if (!includeNovels && format === "novel") continue;
+        if (Application.filterAdultTitles && item.contentRating === ContentRating.ADULT) continue;
+        if (Application.filterMatureTitles && item.contentRating === ContentRating.MATURE) continue;
+        if (types.length && !types.includes(format)) continue;
+        if (status.length && !status.includes(itemStatus)) continue;
+        items.push(item);
+      }
+      if (batch.hasNextPage) offset += batch.items.length;
+      else {
+        group++;
+        offset = 0;
+        exclusionOffsets = [];
+      }
+      if (items.length) {
+        return {
+          items,
+          metadata:
+            group < groups.length
+              ? {
+                  offset,
+                  ...(groups.length > 1 ? { group } : {}),
+                  ...(exclusionOffsets.length ? { exclusionOffsets } : {}),
+                }
+              : undefined,
+        };
       }
     }
+    return { items: [] };
+  }
+
+  async getMangaDetails(mangaId: string): Promise<SourceManga> {
+    const body = await makeRequest({
+      url: `${DOMAIN}/${encodeURIComponent(mangaId)}`,
+      method: "GET",
+    });
+    return { mangaId, mangaInfo: parseMangaDetails(body) };
+  }
+
+  async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
+    const body = await makeRequest({
+      url: `${DOMAIN}/${encodeURIComponent(sourceManga.mangaId)}`,
+      method: "GET",
+    });
+    const url = new URL(DOMAIN + "/").setQueryItems({
+      _chapters_html: "1",
+      ...parseChapterListParams(body),
+    });
+    const chapters = await makeRequest({ url: url.toString(), method: "GET" });
+    return parseChapters(chapters).map((chapter) => ({ ...chapter, sourceManga }));
+  }
+
+  async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
+    const body = await makeRequest({
+      url: `${DOMAIN}/${encodeURIComponent(chapter.chapterId)}`,
+      method: "GET",
+    });
+    return {
+      id: chapter.chapterId,
+      mangaId: chapter.sourceManga.mangaId,
+      ...parseChapterDetails(body),
+    };
+  }
+
+  async cloudflareBypassCompleted(_request: Request, cookies: Cookie[]): Promise<void> {
+    for (const cookie of cookies) cookieStorageInterceptor.setCookie(cookie);
   }
 }
 
-export const GenzToons = new GenzToonsExtension();
+// Keep the published extension ID for existing libraries.
+export const GenzToons = new GenzToon();

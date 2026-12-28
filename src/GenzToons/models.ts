@@ -1,68 +1,20 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright © 2025 Inkdex */
 
-import type { JSONObject, SearchResultItem, Tag } from "@paperback/types";
+import type { Chapter, Tag, SearchResultItem } from "@paperback/types";
 
 export const DOMAIN = "https://genztoons.net";
-
-export const CDN_URL = "https://cdn.meowing.org/uploads/";
-
-/** Pagination cursor for Paperback's PagedResults. */
-export interface Metadata extends JSONObject {
-  page: number;
-}
-
-export interface GenzToonsSearchResultMetadata {
-  slug?: string;
-  tags: string[];
-  type?: string;
-  status?: string;
-}
-
-export interface GenzToonsSearchResultItem extends SearchResultItem {
-  metadata?: GenzToonsSearchResultMetadata;
-}
-
-export const MODE_OPTIONS: Tag[] = [
-  { id: "include", title: "Include" },
-  { id: "exclude", title: "Exclude" },
-];
-
-export interface WebsiteCategoryTag {
-  value: string;
-  displayName: string;
-}
-export interface WebsiteCategory {
-  type: string;
-  placeholder: string;
-  multi: boolean;
-  removable: boolean;
-  toggle: boolean;
-  observer: boolean;
-  search_id: string;
-  url_value: boolean;
-  items: WebsiteCategoryTag[];
-}
-
-// FlameComics has no server search endpoint — search is done client-side by
-// aggregating the list endpoints and filtering locally. SearchMetadata holds
-// the user's advanced-search choices.
-
+export const MATURE_TAGS = ["mature", "ecchi"];
 export type SearchMetadata = {
-  genres?: { [id: string]: "included" | "excluded" }; // genre id (lowercased slug) → state
-  genresMode?: "or" | "and"; // combine genres as any (OR) or all (AND)
+  genres?: Record<string, "included" | "excluded">;
+  genresMode?: "or" | "and";
   types?: string[];
   status?: string[];
 };
-
-export type OptionItem = {
-  value: string;
-  id: string;
-};
-
-/** Available option lists for each advanced-search field. */
-export class GenzToonsFilter {
-  genres: OptionItem[] = [];
-  types: OptionItem[] = [];
-  status: OptionItem[] = [];
-}
+export type Filters = { genres: Tag[]; types: Tag[]; status: Tag[] };
+export type SearchPage = { offset: number; group?: number; exclusionOffsets?: (number | null)[] };
+export type DiscoverPage = { page: number };
+export type SearchResponse = { html: string; has_more: boolean };
+export type SearchItem = SearchResultItem & { format: string; status: string };
+export type ChapterResponse = { success: boolean; rows_html: string; chapter_count: number };
+export type ParsedChapter = Omit<Chapter, "sourceManga">;
