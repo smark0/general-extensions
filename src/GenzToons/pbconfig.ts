@@ -6,7 +6,7 @@ import { ContentRating, SourceIntents, type ExtensionInfo } from "@paperback/typ
 export default {
   name: "Genz Toon",
   description: "Extension that pulls content from genztoons.net.",
-  version: "1.0.0-alpha.1g",
+  version: "1.0.0-alpha.1h",
   icon: "icon.png",
   language: "en",
   contentRating: ContentRating.EVERYONE,

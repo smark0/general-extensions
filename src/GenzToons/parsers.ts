@@ -202,11 +202,20 @@ export function parseChapters(body: string): ParsedChapter[] {
   if (response?.success !== true || typeof response.rows_html !== "string")
     throw new Error("Failed to load the chapter list");
   const $ = cheerio.load(response.rows_html);
+  const rows = $("a.chapter-row");
+  if (rows.length !== response.chapter_count)
+    throw new Error("Chapter list does not match the reported chapter count");
+
   const chapters: ParsedChapter[] = [];
-  $("a.chapter-row").each((_, el) => {
+  rows.not('[data-ch-locked="1"]').each((_, el) => {
     const row = $(el);
     const chapterId = slug(row.attr("href"));
-    const number = row.attr("data-ch-label")?.match(/\bchapter\s+(\d+(?:\.\d+)?)/i)?.[1];
+    // The full label can contain typos even when the grid title is correct.
+    const label = row.attr("data-ch-label") ?? "";
+    const number =
+      (label + " " + row.find(".ch-title-grid").text()).match(
+        /\bchapter\s+(\d+(?:\.\d+)?)/i,
+      )?.[1] ?? chapterId.match(/-chapter-(\d+(?:\.\d+)?)$/i)?.[1];
     if (!number) throw new Error(`No chapter number found for ${chapterId}`);
     const timestamp = Number(row.attr("data-ch-date"));
     chapters.push({
@@ -214,11 +223,8 @@ export function parseChapters(body: string): ParsedChapter[] {
       chapNum: Number(number),
       langCode: "en",
       publishDate: timestamp > 0 ? new Date(timestamp * 1000) : undefined,
-      title: row.attr("data-ch-locked") === "1" ? "Locked" : undefined,
     });
   });
-  if (chapters.length !== response.chapter_count)
-    throw new Error("Chapter list does not match the reported chapter count");
   return chapters;
 }
 
